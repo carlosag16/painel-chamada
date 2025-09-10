@@ -1,103 +1,251 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useState, useEffect } from 'react';
+import { salvarSenhas, carregarSenhas, inicializarSenhas, getGuicheAtual, type SenhaChamada } from '@/lib/senhaStorage';
+import { socketService } from '@/lib/socket';
+
+export default function PainelChamadas() {
+  const [senhaAtual, setSenhaAtual] = useState<string>('');
+  const [proximaSenha, setProximaSenha] = useState<string>('');
+  const [filasenhas, setFilaSenhas] = useState<string[]>([]);
+  const [senhasChamadas, setSenhasChamadas] = useState<SenhaChamada[]>([]);
+  const [connectionStatus, setConnectionStatus] = useState<string>('disconnected');
+
+  useEffect(() => {
+    // Conectar ao Socket.IO
+    const socket = socketService.connect();
+    
+    // Monitor de status de conexão
+    socketService.onStatusChange(setConnectionStatus);
+    
+    // Listener para atualizações do servidor
+    const handleSenhasAtualizadas = (data: any) => {
+      console.log('📨 Dados recebidos do servidor:', data);
+      setSenhaAtual(data.senhaAtual || '');
+      setProximaSenha(data.proximaSenha || '');
+      setFilaSenhas(data.filasenhas || []);
+      setSenhasChamadas(data.senhasChamadas || []);
+      
+      // Salvar no localStorage como backup
+      salvarSenhas(data);
+    };
+    
+    socket.on('senhasAtualizadas', handleSenhasAtualizadas);
+    
+    // Fallback: carregar dados salvos localmente se não houver conexão
+    const dadosSalvos = carregarSenhas();
+    if (dadosSalvos) {
+      setSenhaAtual(dadosSalvos.senhaAtual);
+      setProximaSenha(dadosSalvos.proximaSenha);
+      setFilaSenhas(dadosSalvos.filasenhas);
+      setSenhasChamadas(dadosSalvos.senhasChamadas);
+    }
+    
+    // Cleanup
+    return () => {
+      socket.off('senhasAtualizadas', handleSenhasAtualizadas);
+      socketService.disconnect();
+    };
+  }, []);
+
+  const chamarProximaSenha = () => {
+    if (filasenhas.length > 0) {
+      const novaSenhaAtual = filasenhas[0];
+      const novaFila = filasenhas.slice(1);
+      const guicheAtual = getGuicheAtual(novaSenhaAtual);
+      const novasSenhasChamadas = [{ senha: novaSenhaAtual, guiche: guicheAtual }, ...senhasChamadas];
+      const novaProximaSenha = novaFila[0] || '';
+      
+      const dadosAtualizados = {
+        senhaAtual: novaSenhaAtual,
+        proximaSenha: novaProximaSenha,
+        senhasChamadas: novasSenhasChamadas,
+        filasenhas: novaFila,
+        guicheAtendimento: guicheAtual
+      };
+      
+      // Atualizar estados locais
+      setSenhasChamadas(novasSenhasChamadas);
+      setSenhaAtual(novaSenhaAtual);
+      setFilaSenhas(novaFila);
+      setProximaSenha(novaProximaSenha);
+      
+      // Salvar localmente
+      salvarSenhas(dadosAtualizados);
+      
+      // Emitir para outros clientes via Socket.IO
+      socketService.emit('chamarProximaSenha', dadosAtualizados);
+    }
+  };
+
+  const resetarSenhas = () => {
+    const dadosIniciais = inicializarSenhas();
+    
+    // Atualizar estados locais
+    setSenhaAtual(dadosIniciais.senhaAtual);
+    setProximaSenha(dadosIniciais.proximaSenha);
+    setFilaSenhas(dadosIniciais.filasenhas);
+    setSenhasChamadas(dadosIniciais.senhasChamadas);
+    
+    // Salvar localmente
+    salvarSenhas(dadosIniciais);
+    
+    // Emitir para outros clientes via Socket.IO
+    socketService.emit('resetarSenhas', dadosIniciais);
+  };
+
   return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 p-4" style={{ backgroundColor: '#f8fafc' }}>
+      <div className="max-w-6xl mx-auto">
+        <header className="text-center mb-8">
+          <h1 className="text-4xl font-bold mb-2" style={{ color: 'var(--azul-institucional)' }}>
+            Painel de Chamadas - Consultório
+          </h1>
+          <p className="text-gray-600 mb-4">Sistema de gerenciamento de senhas</p>
+          
+          <div className="flex justify-center gap-4 mb-6">
+            <a
+              href="/display"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-white px-6 py-3 rounded-lg font-semibold transition-colors flex items-center gap-2 hover:opacity-90"
+              style={{ backgroundColor: 'var(--azul-institucional)' }}
+            >
+              🖥️ Abrir Display para Pacientes
+            </a>
+          </div>
+          
+          {/* Indicador de Conexão */}
+          <div className="flex justify-center mb-4">
+            <div className={`px-4 py-2 rounded-lg text-sm font-medium flex items-center gap-2 ${
+              connectionStatus === 'connected' ? 'bg-green-100 text-green-800' :
+              connectionStatus === 'connecting' ? 'bg-yellow-100 text-yellow-800' :
+              'bg-red-100 text-red-800'
+            }`}>
+              <span className={`w-2 h-2 rounded-full ${
+                connectionStatus === 'connected' ? 'bg-green-500 animate-pulse' :
+                connectionStatus === 'connecting' ? 'bg-yellow-500 animate-pulse' :
+                'bg-red-500'
+              }`}></span>
+              {connectionStatus === 'connected' && '🟢 Socket.IO Conectado'}
+              {connectionStatus === 'connecting' && '🟡 Conectando...'}
+              {connectionStatus === 'disconnected' && '🔴 Desconectado (modo offline)'}
+            </div>
+          </div>
+        </header>
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+          <div className="bg-white rounded-xl shadow-lg p-8">
+            <div className="text-center">
+              <h2 className="text-2xl font-semibold text-gray-800 mb-4">
+                Senha Atual
+              </h2>
+              <div className="text-white rounded-lg p-8 mb-6" style={{ background: 'linear-gradient(135deg, var(--azul-institucional), #007bb5)' }}>
+                <div className="text-6xl font-bold mb-2">
+                  {senhaAtual || '--'}
+                </div>
+                <div className="text-xl opacity-90">
+                  Dirija-se ao consultório
+                </div>
+              </div>
+
+              <h3 className="text-xl font-semibold mb-4" style={{ color: 'var(--azul-escuro)' }}>
+                Próxima Senha
+              </h3>
+              <div className="text-white rounded-lg p-6 mb-6" style={{ backgroundColor: 'var(--azul-institucional)' }}>
+                <div className="text-4xl font-bold">
+                  {proximaSenha || '--'}
+                </div>
+              </div>
+
+              <div className="flex gap-4 justify-center">
+                <button
+                  onClick={chamarProximaSenha}
+                  disabled={filasenhas.length === 0}
+                  className="disabled:bg-gray-400 text-white px-6 py-3 rounded-lg font-semibold transition-colors hover:opacity-90"
+                  style={{ backgroundColor: filasenhas.length === 0 ? undefined : 'var(--azul-institucional)' }}
+                >
+                  Chamar Próxima
+                </button>
+                <button
+                  onClick={resetarSenhas}
+                  className="text-white px-6 py-3 rounded-lg font-semibold transition-colors hover:opacity-90"
+                  style={{ backgroundColor: 'var(--azul-escuro)' }}
+                >
+                  Resetar
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-6">
+            <div className="bg-white rounded-xl shadow-lg p-6">
+              <h3 className="text-xl font-semibold mb-4 flex items-center" style={{ color: 'var(--azul-escuro)' }}>
+                <span className="w-3 h-3 rounded-full mr-3" style={{ backgroundColor: 'var(--azul-institucional)' }}></span>
+                Senhas Chamadas Hoje
+              </h3>
+              <div className="max-h-64 overflow-y-auto">
+                {senhasChamadas.length === 0 ? (
+                  <p className="text-gray-500 text-center py-4">
+                    Nenhuma senha chamada ainda
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {senhasChamadas.map((senhaChamada, index) => (
+                      <div
+                        key={index}
+                        className={`p-3 rounded-lg flex justify-between items-center ${
+                          index === 0 
+                            ? 'bg-blue-50' 
+                            : 'bg-gray-50'
+                        }`}
+                        style={index === 0 ? { borderLeft: '4px solid var(--azul-institucional)' } : undefined}
+                      >
+                        <div>
+                          <span className="font-semibold text-gray-800">
+                            {senhaChamada.senha}
+                          </span>
+                          <div className="text-xs text-gray-600">
+                            {senhaChamada.guiche}
+                          </div>
+                        </div>
+                        <span className="text-sm text-gray-500">
+                          {index === 0 ? 'Atual' : `${index + 1}º chamada`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl shadow-lg p-6">
+              <h3 className="text-xl font-semibold mb-4 flex items-center" style={{ color: 'var(--azul-escuro)' }}>
+                <span className="w-3 h-3 rounded-full mr-3" style={{ backgroundColor: 'var(--azul-institucional)' }}></span>
+                Informações
+              </h3>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="bg-blue-50 rounded-lg p-4 text-center">
+                  <div className="text-2xl font-bold" style={{ color: 'var(--azul-institucional)' }}>
+                    {filasenhas.length}
+                  </div>
+                  <div className="text-sm text-gray-600">
+                    Senhas Restantes
+                  </div>
+                </div>
+                <div className="bg-blue-50 rounded-lg p-4 text-center">
+                  <div className="text-2xl font-bold" style={{ color: 'var(--azul-institucional)' }}>
+                    {senhasChamadas.length}
+                  </div>
+                  <div className="text-sm text-gray-600">
+                    Senhas Chamadas
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+      </div>
     </div>
   );
 }

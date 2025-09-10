@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  painel-chamada:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+    env_file:
+      - .env
+    restart: unless-stopped
+    volumes:
+      - ./logs:/app/node/logs
+    networks:
+      - painel-network
+
+networks:
+  painel-network:
+    driver: bridge
